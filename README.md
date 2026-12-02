@@ -2,6 +2,7 @@
 
 A fraud scorer for mobile-money transactions. It's trained on 6.36M PaySim records, of which only 0.13% are fraud. It uses XGBoost with class weighting, a decision threshold chosen on cost, and one pipeline shared by training and serving.
 
+[![tests](https://github.com/pramodganar/financial-fraud-detection/actions/workflows/tests.yml/badge.svg)](https://github.com/pramodganar/financial-fraud-detection/actions/workflows/tests.yml)
 [![Live demo](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://financial-fraud-detection-xqmssgyqc8vs3wpviqwkqx.streamlit.app/)
 ![Python 3.11](https://img.shields.io/badge/python-3.11-blue)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -119,7 +120,7 @@ tests/                 pytest suite
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q    # 15 tests, no dataset needed
+python -m pytest -q    # 15 tests, no dataset needed; CI runs them on every push
 ```
 
 ## Deployment
