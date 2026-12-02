@@ -1,6 +1,6 @@
 # Financial Fraud Detection
 
-XGBoost fraud scorer for mobile-money transactions, trained on 6.36M PaySim records where only 0.13% are fraud. It uses class weighting, a cost-aware decision threshold and one shared pipeline for training and serving.
+A fraud scorer for mobile-money transactions. It's trained on 6.36M PaySim records, of which only 0.13% are fraud. It uses XGBoost with class weighting, a decision threshold chosen on cost, and one pipeline shared by training and serving.
 
 [![Live demo](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://financial-fraud-detection-xqmssgyqc8vs3wpviqwkqx.streamlit.app/)
 ![Python 3.11](https://img.shields.io/badge/python-3.11-blue)
@@ -8,25 +8,25 @@ XGBoost fraud scorer for mobile-money transactions, trained on 6.36M PaySim reco
 
 ## Results
 
-Scored once on the held-out production set: the final ~1.36M transactions in time order, never used for training, model selection or threshold tuning. Threshold 0.90.
+These numbers come from the held-out production set: the last ~1.36M transactions in time order. I didn't touch that set for training, model selection or threshold tuning, and scored it once at threshold 0.90.
 
 | Metric | Value |
 |---|---|
-| PR-AUC | **0.963** |
+| PR-AUC | 0.963 |
 | ROC-AUC | 0.976 |
-| Precision | **0.998** |
-| Recall | 0.957 (**0.991** on scoreable transactions) |
-| False alarms | **8 in 1.36M** transactions |
+| Precision | 0.998 |
+| Recall | 0.957 (0.991 on scoreable transactions) |
+| False alarms | 8 in 1.36M transactions |
 
 ![Precision-recall curve with the chosen threshold marked](reports/pr_curve_eval.png)
 
-Most of the missed fraud can't be scored at all: 148 of the 186 misses have a missing or non-scoreable transaction type. On transactions the model can score, recall is 4,092 / 4,130 = 0.991. See [reports/error_analysis.md](reports/error_analysis.md).
+Most of the fraud it misses can't be scored in the first place. Of the 186 misses, 148 have a missing or non-scoreable transaction type. On the transactions the model can actually score, recall is 4,092 / 4,130 = 0.991. The breakdown is in [reports/error_analysis.md](reports/error_analysis.md).
 
 ## Problem
 
-A mobile-money operator loses money to fraudulent transfers and cash-outs. Blocking a transaction costs analyst time and can freeze a legitimate customer's funds, and investigators can only clear a limited number of alerts a day. The goal is to rank transactions by fraud risk so the operator catches as much fraud as possible while keeping the alert queue small.
+A mobile-money operator loses money to fraudulent transfers and cash-outs. Blocking a transaction isn't free either: it takes analyst time and can freeze a real customer's money, and investigators can only clear so many alerts a day. So the job is to rank transactions by fraud risk, catch as much fraud as possible, and keep the alert queue small.
 
-At 0.13% fraud, a model that never flags anything is 99.87% accurate, so accuracy is useless here. The model is judged on PR-AUC and run at a false-alarm rate the team can absorb.
+With 0.13% fraud, a model that never flags anything is 99.87% accurate, which tells you nothing. I judged the model on PR-AUC and set it to run at a false-alarm rate the team could handle.
 
 ## Quick start
 
@@ -39,11 +39,11 @@ streamlit run streamlit_app.py    # interactive app
 python app.py                     # REST API on http://127.0.0.1:5000
 ```
 
-The trained model (`models/fraud_model.joblib`, ~1 MB) is committed, so scoring works straight after cloning, without the dataset or a retrain.
+The trained model (`models/fraud_model.joblib`, ~1 MB) is in the repo, so you can score transactions right after cloning without the dataset or a retrain.
 
 ### API
 
-`GET /health` returns the loaded threshold and feature count. `POST /predict` accepts one record, a list, or `{"records": [...]}`:
+`GET /health` returns the loaded threshold and feature count. `POST /predict` takes one record, a list, or `{"records": [...]}`:
 
 ```bash
 curl -X POST http://127.0.0.1:5000/predict -H "Content-Type: application/json" -d '{
@@ -54,23 +54,27 @@ curl -X POST http://127.0.0.1:5000/predict -H "Content-Type: application/json" -
 # {"results": [{"fraud_probability": ..., "isFraud_pred": ...}]}
 ```
 
-Input is validated before scoring. A missing field or a non-numeric amount returns `400` with the reason, rather than being imputed without warning.
+Input is checked before scoring. If a field is missing or an amount isn't a number, you get a `400` with the reason. I didn't want bad input quietly imputed.
 
 ## How it works
 
-- **One shared pipeline.** `src/pipeline.py` does all cleaning and feature engineering. Training, batch scoring, the API and the app all import it, and scoring fails if the features it produces differ from the ones the model was trained on.
-- **Balance-reconciliation features.** Fraud empties the origin account, so the reconciliation error `errorBalanceOrig` collapses to about zero and almost identifies it.
-- **Class weighting, not SMOTE.** `scale_pos_weight` handles the imbalance. Resampling 6M rows is wasteful and distorts the probabilities the threshold is tuned on.
-- **Time-ordered validation.** The fraud rate rises from 0.085% early in the data to 0.314% late, so the splits follow time rather than being shuffled.
-- **Threshold chosen as a cost decision.** Recall barely changes across thresholds, so the threshold (0.90) sets the false-alarm volume. It was chosen on the eval split and checked once on the held-out set.
+All cleaning and feature engineering lives in `src/pipeline.py`. Training, batch scoring, the API and the app all import it, and scoring stops with an error if the features don't match what the model was trained on. That's how I keep training and serving from drifting apart.
 
-Model comparison (logistic regression, HistGradientBoosting, XGBoost on PR-AUC) and feature importance are in [reports/](reports/). The full write-up is [reports/REPORT.md](reports/REPORT.md).
+The features that matter most are balance-reconciliation errors. Fraud tends to empty the origin account, so `errorBalanceOrig` drops to about zero, and that alone almost identifies it.
+
+For the imbalance I used `scale_pos_weight` instead of SMOTE. Resampling 6M rows is slow, and it distorts the probabilities I tune the threshold on.
+
+The splits follow time rather than being shuffled, because the fraud rate isn't constant: it goes from 0.085% early in the data to 0.314% late.
+
+Recall hardly moves across thresholds, so the threshold really decides how many false alarms you get. I picked 0.90 on the eval split and checked it once on the held-out set.
+
+The model comparison (logistic regression, HistGradientBoosting, XGBoost on PR-AUC) and feature importance are in [reports/](reports/), and the full write-up is [reports/REPORT.md](reports/REPORT.md).
 
 ## Dataset
 
-PaySim synthetic transaction log, 6,362,620 rows over 743 hourly steps (30 days). Fraud occurs only in `TRANSFER` and `CASH_OUT`. The built-in rule flag `isFlaggedFraud` fires 16 times and misses 8,197 of 8,213 frauds.
+PaySim synthetic transaction log: 6,362,620 rows over 743 hourly steps (30 days). Fraud only shows up in `TRANSFER` and `CASH_OUT`. The dataset's own rule flag, `isFlaggedFraud`, fires 16 times and misses 8,197 of the 8,213 frauds.
 
-The data is supplied as the `fraud_detection` table in a `Classification.db` SQLite file. It is not redistributed here. To retrain, put the CSV export at `data/raw/fraud_detection.csv`, or place `Classification.db` in `data/` and pass `--source sqlite`.
+The data came as the `fraud_detection` table in a `Classification.db` SQLite file, and I don't redistribute it here. To retrain, put the CSV export at `data/raw/fraud_detection.csv`, or drop `Classification.db` into `data/` and pass `--source sqlite`.
 
 | Column | Meaning |
 |---|---|
@@ -120,21 +124,24 @@ python -m pytest -q    # 15 tests, no dataset needed
 
 ## Deployment
 
-The live demo runs on Streamlit Community Cloud from `streamlit_app.py`. Python is pinned to 3.11 in `.python-version`, and the cloud installs only `requirements.txt`, the slim runtime set.
+The demo runs on Streamlit Community Cloud from `streamlit_app.py`. Python is pinned to 3.11 in `.python-version`, and the cloud only installs `requirements.txt`, which is the slim runtime set.
 
 ## Limitations
 
-- **Synthetic data.** PaySim's balance-error signal is cleaner than real money movement, so these metrics would not carry over to real banking data. The project demonstrates the method: imbalance handling, leakage-safe time-ordered validation, cost-based thresholding and train/serve parity. It does not claim 0.998 precision on real fraud.
-- **One feature dominates.** Shuffling `errorBalanceOrig` costs about 0.93 of the PR-AUC. Frauds that don't empty the origin account are the ones it misses.
-- **Splits aren't grouped by account.** Account leakage is avoided by using no account-ID features at all, not by keeping accounts apart across splits.
-- **Eval and held-out metrics differ.** The fraud rate isn't constant over time, so they legitimately differ (eval precision 0.980, held-out 0.998).
+PaySim is synthetic, and its balance-error signal is much cleaner than real money movement. These numbers won't carry over to real banking data, and I'm not claiming 0.998 precision on real fraud. What the project shows is the method: handling imbalance, validating in time order without leakage, choosing the threshold on cost, and keeping training and serving in sync.
 
-## Next steps
+The model leans heavily on one feature. Shuffling `errorBalanceOrig` costs about 0.93 of the PR-AUC, and the frauds it misses are the ones that don't empty the origin account.
 
-- Velocity, destination-account history and device features, to reduce reliance on one feature
-- Per-transaction expected-value threshold (flag when `P(fraud) × amount > review cost`)
-- Drift monitoring (PSI on scores and features) with scheduled retraining
-- SHAP explanations for each decision in the investigator view
+The splits aren't grouped by account. I avoided account leakage by not using account IDs as features at all, not by keeping accounts apart across splits.
+
+Eval and held-out metrics are different (precision 0.980 on eval, 0.998 held-out). That's expected, since the fraud rate changes over time.
+
+## What I'd do next
+
+- Add velocity, destination-account history and device features so the model doesn't depend on one signal
+- Flag per transaction on expected value (`P(fraud) × amount > review cost`)
+- Monitor drift (PSI on scores and features) and retrain on a schedule
+- Show SHAP explanations for each decision in the investigator view
 
 ## License
 
